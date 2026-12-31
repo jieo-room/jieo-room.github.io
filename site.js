@@ -211,3 +211,47 @@ addEventListener('click', e => {
   document.querySelectorAll('#player,.still,.nx img').forEach(x => x.style.viewTransitionName = 'none');
   a.querySelector('.still,img').style.viewTransitionName = 'stage';
 });
+/*shade*/
+// 면광원 그림자: 조명 면의 여러 점에서 카드가 빛을 가리는 정도를 더한다. boxes = [중심x, 중심y, 반너비, 반높이, 높이(0~1)]
+function softShade(cv, fade) {
+  const gl = cv.getContext('webgl', { preserveDrawingBuffer: true, antialias: false }); if (!gl) return null;
+  const fs = `precision highp float; uniform vec2 R, L; uniform vec4 B[4]; uniform float E[4], U, F;
+float box(vec2 p, vec4 b, float r){ vec2 q = abs(p - b.xy) - b.zw + r; return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - r; }
+float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+void main(){ vec2 p = vec2(gl_FragCoord.x, R.y - gl_FragCoord.y); float s = 0., c = 0., j = hash(p) * 6.283;
+  for (int k = 0; k < 4; k++) { if (E[k] < .01) continue; float o = 0.;
+    for (int i = 0; i < 28; i++) { float a = float(i) * 2.39996 + j * .12, r = sqrt((float(i) + .5) / 28.); vec2 l = L + vec2(cos(a), sin(a)) * r * U * .62; vec2 d = (B[k].xy - l) * .15 * E[k]; o += smoothstep(U * .022, -U * .022, box(p - d, B[k], U * .045)); }
+    s = 1. - (1. - s) * (1. - o / 28. * (.22 + .34 * E[k])); c = max(c, smoothstep(U * .03, 0., box(p - vec2(0., U * .006), B[k], U * .045)) * .16 * E[k]); }
+  float g = smoothstep(.1, 1.5, length((p - L - vec2(0., U * .35)) / U)); vec3 col = mix(vec3(.985, .982, .976), vec3(.858, .856, .855), g);
+  col = mix(col, col * vec3(.50, .485, .49), clamp(s + c, 0., 1.)); if (F > 0.) col = mix(vec3(1.), col, smoothstep(0., F, p.x));
+  gl_FragColor = vec4(col + (hash(p + 3.) - .5) / 160., 1.); }`;
+  const pr = gl.createProgram(); [[gl.VERTEX_SHADER, 'attribute vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }'], [gl.FRAGMENT_SHADER, fs]].forEach(([k, s]) => { const h = gl.createShader(k); gl.shaderSource(h, s); gl.compileShader(h); gl.attachShader(pr, h); });
+  gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return null; gl.useProgram(pr);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.bindAttribLocation(pr, 0, 'a'); gl.vertexAttribPointer(gl.getAttribLocation(pr, 'a'), 2, gl.FLOAT, false, 0, 0);
+  const u = n => gl.getUniformLocation(pr, n);
+  return (w, h, unit, light, boxes) => { if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } gl.viewport(0, 0, w, h); gl.uniform2f(u('R'), w, h); gl.uniform2f(u('L'), light[0], light[1]); gl.uniform1f(u('U'), unit); gl.uniform1f(u('F'), fade || 0);
+    const b = [], e = []; for (let i = 0; i < 4; i++) { const x = boxes[i] || [0, 0, 1, 1, 0]; b.push(...x.slice(0, 4)); e.push(x[4]); } gl.uniform4fv(u('B'), b); gl.uniform1fv(u('E'), e); gl.drawArrays(gl.TRIANGLES, 0, 3); };
+}
+/*end*/
+// 크루 선택 슬라이더: 이름 위 줄이 차면 다음으로 넘어간다. 화면 밖이거나 손을 올리면 쉬고, 직접 고르면 멈춘다.
+document.querySelectorAll('.pick').forEach(el => {
+  const cards = [...el.querySelectorAll('.pk')], tabs = [...el.querySelectorAll('.names4 button')], stage = el.querySelector('.stage3'), n = cards.length; let cur = 0, x0 = null, moved = false;
+  const cv = el.querySelector('canvas'), draw = softShade(cv), calm = matchMedia('(prefers-reduced-motion:reduce)').matches; let lx = .3, tx = .3, end = 0, raf = 0;
+  const paint = () => { raf = 0; if (!draw) return; const o = el.getBoundingClientRect(), W = cards[0].offsetWidth; if (!o.width) return; lx += (tx - lx) * .12;
+    draw(Math.round(o.width), Math.round(o.height), cards[0].offsetHeight, [o.width * lx, -o.height * .12], cards.map(c => { const r = c.getBoundingClientRect(), k = r.width / W; return [r.left - o.left + r.width / 2, r.top - o.top + r.height / 2, r.width / 2, r.height / 2, Math.max(0, Math.min(1, (k - .74) / .26)) * getComputedStyle(c).opacity]; }));
+    if (performance.now() < end || Math.abs(tx - lx) > .002) raf = requestAnimationFrame(paint); };
+  const light = ms => { end = performance.now() + ms; raf ||= requestAnimationFrame(paint); };
+  new ResizeObserver(() => light(0)).observe(el); if (!calm) el.addEventListener('pointermove', e => { const o = el.getBoundingClientRect(); tx = .2 + .6 * (e.clientX - o.left) / o.width; light(0); });
+  const go = i => { cur = (i + n) % n; cards.forEach((c, j) => { const p = (j - cur + n) % n; c.dataset.p = p; p ? c.setAttribute('aria-hidden', 'true') : c.removeAttribute('aria-hidden'); }); tabs.forEach((b, j) => b.setAttribute('aria-pressed', j === cur)); light(900); };
+  const play = el.querySelector('.ckp'), auto = on => { el.classList.toggle('roll', on); play.setAttribute('aria-label', on ? '넘김 멈추기' : '저절로 넘기기'); }; auto(!calm);
+  play.addEventListener('click', () => auto(!el.classList.contains('roll')));
+  el.addEventListener('animationend', e => { if (e.animationName === 'fill' && el.classList.contains('roll')) go(cur + 1); });
+  new IntersectionObserver(([e]) => el.classList.toggle('rest', !e.isIntersecting), { threshold: .5 }).observe(el);
+  tabs.forEach((b, j) => b.addEventListener('click', () => { auto(false); go(j); }));
+  el.querySelectorAll('.ar').forEach(b => b.addEventListener('click', () => { auto(false); go(cur + +b.dataset.d); }));
+  cards.forEach((c, j) => c.addEventListener('click', () => { if (!moved && j !== cur) { auto(false); go(j); } }));
+  el.addEventListener('keydown', e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); auto(false); go(cur + d); if (e.target.closest('.names4')) tabs[cur].focus(); } });
+  stage.addEventListener('pointerdown', e => { x0 = e.clientX; moved = false; });
+  window.addEventListener('pointerup', e => { if (x0 === null) return; const d = e.clientX - x0; x0 = null; if (Math.abs(d) > 40) { moved = true; auto(false); go(cur + (d < 0 ? 1 : -1)); } });
+  window.addEventListener('pointercancel', () => { x0 = null; });
+});
